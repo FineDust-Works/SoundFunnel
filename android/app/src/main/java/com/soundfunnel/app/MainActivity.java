@@ -13,7 +13,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import com.journeyapps.barcodescanner.*;
 
 public class MainActivity extends ComponentActivity {
-    private static final int BG=0xFF0B1017, CARD=0xFF151E29, TEXT=0xFFF0F5FA, SUB=0xFF97A7B9, ACCENT=0xFFFF7900;
+    private static final int BG=0xFFFFF9F2, CARD=0xFFFFFFFF, TEXT=0xFF151E29, SUB=0xFF70645A, ACCENT=0xFFFF7900, INK=0xFFA84700, LINE=0xFFEADFD2, SOFT=0xFFFFEBD9;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView status, headline, connectionInfo, updateStatus, volumeValue;
     private Button connect, scan, updateButton;
@@ -37,7 +37,7 @@ public class MainActivity extends ComponentActivity {
             String savedHost = prefs.getString("host", "");
             if (!savedHost.equals(host.getText().toString())) host.setText(savedHost);
         }
-        status.setText(receiving ? "●  CONNECTED" : active ? "●  CONNECTING" : "●  READY TO CONNECT");
+        status.setText(receiving ? "●  소리를 받고 있어요" : active ? "●  연결 중" : "●  연결 준비");
         headline.setText(receiving ? "모든 소리를, 한곳에서." : active ? "PC를 찾고 있어요." : "소리를 한곳으로.");
         connectionInfo.setText(active ? ReceiverService.status : "같은 Wi-Fi의 PC와 연결하세요.\n이 기기로 PC 소리를 받아 함께 들어요.");
         connect.setText(active ? "연결 해제" : "저장한 PC에 연결");
@@ -53,7 +53,9 @@ public class MainActivity extends ComponentActivity {
         handler.postDelayed(this, 500);
     }};
     @Override public void onCreate(Bundle saved) {
-        super.onCreate(saved); setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
+        super.onCreate(saved);
+        if(Build.VERSION.SDK_INT>=27){getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         prefs=getSharedPreferences("settings", MODE_PRIVATE); update=AppUpdate.get(this);
         waitingInstallPermission=saved!=null && saved.getBoolean("installPermission");
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
@@ -65,9 +67,10 @@ public class MainActivity extends ComponentActivity {
         android.graphics.drawable.Drawable logo=getDrawable(R.drawable.ic_soundfunnel_mark);
         logo.setBounds(0,0,dp(36),dp(36)); brand.setCompoundDrawables(logo,null,null,null); brand.setCompoundDrawablePadding(dp(10));
         text(page,"ALL YOUR SOUND. ONE PLACE.",10,SUB).setLetterSpacing(0.16f);
+        text(page,"RECEIVER  /  수신기",11,INK).setLetterSpacing(0.08f);
         gap(page,22);
-        LinearLayout hero=card(page);
-        status=text(hero,"●  READY TO CONNECT",10,ACCENT); status.setLetterSpacing(0.13f);
+        LinearLayout hero=card(page); hero.setBackground(shape(SOFT,24));
+        status=text(hero,"●  연결 준비",12,INK); status.setLetterSpacing(0.02f);
         gap(hero,12); headline=text(hero,"소리를 한곳으로.",26,TEXT); headline.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         wave=new WaveView(); hero.addView(wave,new LinearLayout.LayoutParams(-1,dp(66)));
         connectionInfo=text(hero,"같은 Wi-Fi의 PC와 연결하세요.\n이 기기로 PC 소리를 받아 함께 들어요.",14,SUB);
@@ -98,7 +101,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout volumeRow=new LinearLayout(this); volumeRow.setGravity(Gravity.CENTER_VERTICAL); audio.addView(volumeRow);
         TextView label=new TextView(this); label.setText("PC 소리"); label.setTextSize(18); label.setTextColor(TEXT); label.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         volumeRow.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        volumeValue=new TextView(this); volumeValue.setTextSize(26); volumeValue.setTextColor(ACCENT); volumeRow.addView(volumeValue);
+        volumeValue=new TextView(this); volumeValue.setTextSize(26); volumeValue.setTextColor(INK); volumeRow.addView(volumeValue);
         int initial=prefs.getInt("volume",80); volumeValue.setText(initial+"%");
         SeekBar volume=new SeekBar(this); volume.setMax(100); volume.setProgress(initial); volume.setContentDescription("PC 소리 음량");
         volume.setProgressTintList(ColorStateList.valueOf(ACCENT)); volume.setThumbTintList(ColorStateList.valueOf(ACCENT));
@@ -107,7 +110,7 @@ public class MainActivity extends ComponentActivity {
             public void onProgressChanged(SeekBar bar,int value,boolean user){prefs.edit().putInt("volume",value).apply();volumeValue.setText(value+"%");}
             public void onStartTrackingTouch(SeekBar bar){} public void onStopTrackingTouch(SeekBar bar){}
         });
-        Switch mute=new Switch(this); mute.setText("PC 소리만 음소거"); mute.setTextColor(TEXT); mute.setTextSize(15); mute.setMinimumHeight(dp(48)); mute.setChecked(prefs.getBoolean("mute",false));
+        Switch mute=new Switch(this); mute.setText("PC 소리만 음소거"); mute.setTextColor(TEXT); mute.setTextSize(15); mute.setMinimumHeight(dp(48)); mute.setChecked(prefs.getBoolean("mute",false)); tintSwitch(mute);
         audio.addView(mute); mute.setOnCheckedChangeListener((button,checked)->prefs.edit().putBoolean("mute",checked).apply());
         text(audio,"연결한 PC의 소리만 조절합니다.",12,SUB);
 
@@ -115,7 +118,7 @@ public class MainActivity extends ComponentActivity {
         text(background,"화면을 닫아도, 계속 재생",17,TEXT).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         text(background,"최근 앱에서 지워도 수신은 계속돼요.\n종료하려면 앱이나 알림에서 연결을 해제하세요.",13,SUB);
         text(background,"PC 주소가 바뀌면 같은 네트워크에서 자동으로 찾아요.",12,SUB);
-        Switch boot=new Switch(this);boot.setText("재부팅 후 PC 연결 복구");boot.setTextColor(TEXT);boot.setTextSize(14);boot.setMinimumHeight(dp(52));boot.setChecked(prefs.getBoolean("connectAfterBoot",true));background.addView(boot);
+        Switch boot=new Switch(this);boot.setText("재부팅 후 PC 연결 복구");boot.setTextColor(TEXT);boot.setTextSize(14);boot.setMinimumHeight(dp(52));boot.setChecked(prefs.getBoolean("connectAfterBoot",true));tintSwitch(boot);background.addView(boot);
         boot.setOnCheckedChangeListener((button,checked)->{
             prefs.edit().putBoolean("connectAfterBoot",checked).apply();
             if(!checked)getSystemService(android.app.NotificationManager.class).cancel(BootReceiver.NOTIFICATION_ID);
@@ -169,13 +172,18 @@ public class MainActivity extends ComponentActivity {
     private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
     private void gap(LinearLayout parent,int height){parent.addView(new View(this),new LinearLayout.LayoutParams(1,dp(height)));}
     private GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
-    private LinearLayout card(LinearLayout parent){LinearLayout v=column();v.setPadding(dp(20),dp(20),dp(20),dp(20));v.setBackground(shape(CARD,24));parent.addView(v,new LinearLayout.LayoutParams(-1,-2));return v;}
+    private LinearLayout card(LinearLayout parent){LinearLayout v=column();v.setPadding(dp(20),dp(20),dp(20),dp(20));GradientDrawable surface=shape(CARD,24);surface.setStroke(dp(1),LINE);v.setBackground(surface);parent.addView(v,new LinearLayout.LayoutParams(-1,-2));return v;}
     private TextView text(LinearLayout parent,String value,int size,int color){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(color);v.setLineSpacing(dp(4),1);v.setPadding(0,dp(3),0,dp(4));parent.addView(v);return v;}
-    private Button button(LinearLayout parent,String value,boolean primary){Button b=new Button(this);b.setText(value);b.setTextSize(14);b.setAllCaps(false);b.setTextColor(primary?BG:TEXT);b.setBackgroundTintList(null);b.setBackground(shape(primary?ACCENT:0xFF243140,14));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(50));p.topMargin=dp(6);parent.addView(b,p);return b;}
+    private Button button(LinearLayout parent,String value,boolean primary){Button b=new Button(this);b.setText(value);b.setTextSize(14);b.setAllCaps(false);b.setTextColor(TEXT);b.setBackgroundTintList(null);GradientDrawable fill=shape(primary?ACCENT:BG,14);if(!primary)fill.setStroke(dp(1),LINE);b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22151E29),fill,null));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(50));p.topMargin=dp(6);parent.addView(b,p);return b;}
     private EditText input(LinearLayout parent,String hint,String value){EditText e=new EditText(this);e.setSingleLine();e.setTextColor(TEXT);e.setHintTextColor(SUB);e.setTextSize(14);e.setHint(hint);e.setText(value);e.setPadding(dp(14),dp(10),dp(14),dp(10));e.setBackground(shape(BG,12));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));p.topMargin=dp(8);parent.addView(e,p);return e;}
+    private void tintSwitch(Switch control){
+        int[][] states={new int[]{android.R.attr.state_checked},new int[]{}};
+        control.setThumbTintList(new ColorStateList(states,new int[]{ACCENT,0xFFB0A69C}));
+        control.setTrackTintList(new ColorStateList(states,new int[]{0xFFFFCEA3,LINE}));
+    }
     private class WaveView extends View{
         boolean playing;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         WaveView(){super(MainActivity.this);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
-        @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(dp(4));for(int i=0;i<31;i++){float x=getWidth()*(i+1)/32f;float height=dp(5)+(float)(Math.abs(Math.sin(i*0.71))*dp(28));paint.setColor(playing?ACCENT:0xFF3B716E);canvas.drawLine(x,getHeight()/2f-height/2,x,getHeight()/2f+height/2,paint);}}
+        @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeWidth(dp(4));for(int i=0;i<31;i++){float x=getWidth()*(i+1)/32f;float height=dp(5)+(float)(Math.abs(Math.sin(i*0.71))*dp(28));paint.setColor(playing?ACCENT:0xFFD8B18D);canvas.drawLine(x,getHeight()/2f-height/2,x,getHeight()/2f+height/2,paint);}}
     }
 }
