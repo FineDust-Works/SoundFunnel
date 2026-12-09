@@ -46,7 +46,7 @@ public class ReceiverService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ReceiverService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, "audio").setContentTitle("SoundFunnel")
             .setContentText("PC 연결 유지 중 · 눌러서 상태 확인")
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentIntent(open).setOngoing(true)
+            .setSmallIcon(R.drawable.ic_soundfunnel_notification).setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "연결 해제", stop).build()).build());
         running = true; active = true; connected = false; status = "PC에 연결 중…";
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SoundFunnel:receiver");

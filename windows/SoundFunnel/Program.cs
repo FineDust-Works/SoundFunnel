@@ -21,10 +21,12 @@ static class Program
 
 sealed class SenderForm : Form
 {
-    readonly Button toggle = new() { Text = "전송 중지", AutoSize = true, ForeColor = Color.Black, BackColor = Color.FromArgb(130, 230, 206), UseVisualStyleBackColor = false, FlatStyle = FlatStyle.Flat };
+    readonly Button toggle = new() { Text = "전송 중지", AutoSize = true, ForeColor = Color.Black, BackColor = Color.FromArgb(255, 121, 0), UseVisualStyleBackColor = false, FlatStyle = FlatStyle.Flat };
     readonly Label state = new() { Text = "시작 중…", AutoSize = true, MaximumSize = new(500, 0) };
     readonly Label address = new() { AutoSize = true, MaximumSize = new(500, 0) };
     readonly NotifyIcon tray;
+    readonly Icon brandIcon;
+    readonly Bitmap brandImage;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     readonly DesktopSettings settings;
     readonly SpeakerMuteLease speakers;
@@ -39,6 +41,11 @@ sealed class SenderForm : Form
     public SenderForm(bool background, EventWaitHandle showEvent)
     {
         hidden = background; show = showEvent;
+        using var iconStream = typeof(SenderForm).Assembly.GetManifestResourceStream("SoundFunnel.SoundFunnel.ico")!;
+        brandIcon = new Icon(iconStream); Icon = brandIcon;
+        using var imageStream = typeof(SenderForm).Assembly.GetManifestResourceStream("SoundFunnel.symbol.png")!;
+        using var sourceImage = Image.FromStream(imageStream);
+        brandImage = new Bitmap(sourceImage, 36, 36);
         settings = DesktopSettings.Load(); settings.Save(); speakers = new SpeakerMuteLease();
         Text = "SoundFunnel · PC 송신기"; ClientSize = new(850, 470);
         BackColor = Color.FromArgb(18, 25, 39); ForeColor = Color.White; Font = new("Segoe UI", 11); MinimumSize = Size;
@@ -57,7 +64,7 @@ sealed class SenderForm : Form
             previous?.Dispose();
         };
         void Label(string text) => panel.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new(500, 0), Margin = new(0, 0, 0, 16) });
-        Label("SoundFunnel"); Label("휴대폰 재생 중에는 PC 스피커를 자동 음소거합니다.");
+        panel.Controls.Add(new Label { Text = "SoundFunnel", Image = brandImage, ImageAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleRight, AutoSize = false, Width = 270, Height = 44, Font = new Font(Font.FontFamily, 20, FontStyle.Bold), Margin = new(0, 0, 0, 16) }); Label("휴대폰 재생 중에는 PC 스피커를 자동 음소거합니다.");
         Label("PC 전체 앱 소리 · Windows 11 프로세스 루프백 캡처"); panel.Controls.Add(address);
         Label("연결 코드: " + settings.Code + " · 재시작 후에도 유지됩니다.");
         var auto = new CheckBox { Text = "Windows 로그인 시 백그라운드 자동 시작", AutoSize = true, Checked = settings.AutoStart };
@@ -73,7 +80,7 @@ sealed class SenderForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("송신기 열기", null, (_, _) => Open());
         menu.Items.Add("종료 · PC 음소거 복원", null, (_, _) => { exiting = true; Close(); });
-        tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "SoundFunnel", Visible = true, ContextMenuStrip = menu };
+        tray = new NotifyIcon { Icon = brandIcon, Text = "SoundFunnel", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Open();
         toggle.Click += (_, _) => {
             shouldRun = !shouldRun;
@@ -82,7 +89,7 @@ sealed class SenderForm : Form
             toggle.Text = shouldRun ? "전송 중지" : "전송 시작";
         };
         FormClosing += (_, e) => { if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; hidden = true; Hide(); } };
-        FormClosed += (_, _) => { timer.Stop(); server?.Dispose(); speakers.Dispose(); tray.Visible = false; tray.Dispose(); timer.Dispose(); qr.Image?.Dispose(); };
+        FormClosed += (_, _) => { timer.Stop(); server?.Dispose(); speakers.Dispose(); tray.Visible = false; tray.Dispose(); timer.Dispose(); qr.Image?.Dispose(); brandImage.Dispose(); brandIcon.Dispose(); };
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         _ = Handle;

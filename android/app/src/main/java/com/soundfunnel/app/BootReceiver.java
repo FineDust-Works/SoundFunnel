@@ -28,7 +28,7 @@ public class BootReceiver extends BroadcastReceiver {
         notifications.createNotificationChannel(new NotificationChannel("boot-connect","재부팅 후 PC 연결",NotificationManager.IMPORTANCE_DEFAULT));
         PendingIntent resume=PendingIntent.getActivity(context,2,new Intent(context,BootConnectActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         notifications.notify(NOTIFICATION_ID,new Notification.Builder(context,"boot-connect")
-            .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("저장한 PC에 다시 연결")
+            .setSmallIcon(R.drawable.ic_soundfunnel_notification).setContentTitle("저장한 PC에 다시 연결")
             .setContentText("여기를 누르면 SoundFunnel 수신을 다시 시작합니다.")
             .setContentIntent(resume).setAutoCancel(true).build());
     }
