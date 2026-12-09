@@ -1,0 +1,177 @@
+package com.soundfunnel.app;
+
+import android.app.*;
+import android.content.*;
+import android.media.*;
+import android.os.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+
+public class ReceiverService extends Service {
+    public static volatile String status = "연결 대기";
+    public static volatile boolean active;
+    public static volatile boolean connected;
+    private volatile boolean running;
+    private volatile Socket socket;
+    private Thread worker;
+    private PowerManager.WakeLock wakeLock;
+    private final Object retrySignal = new Object();
+    private volatile boolean retryRequested;
+    public static void disconnect(Context context) {
+        context.getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("keepReceiving", false).commit();
+        context.stopService(new Intent(context, ReceiverService.class));
+    }
+    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        var prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        if (intent != null && "stop".equals(intent.getAction())) {
+            prefs.edit().putBoolean("keepReceiving", false).commit(); stopSelf(); return START_NOT_STICKY;
+        }
+        if (intent == null && !prefs.getBoolean("keepReceiving", false)) { stopSelf(); return START_NOT_STICKY; }
+        if (running) {
+            if (intent != null && "retry".equals(intent.getAction())) {
+                synchronized (retrySignal) { retryRequested = true; retrySignal.notifyAll(); }
+                closeSocket();
+            }
+            return START_STICKY;
+        }
+        String host = intent == null ? prefs.getString("host", "") : intent.getStringExtra("host");
+        String code = intent == null ? prefs.getString("code", "") : intent.getStringExtra("code");
+        try { new PairingInfo(host, code); } catch (Exception ex) { stopSelf(); return START_NOT_STICKY; }
+        prefs.edit().putString("host", host).putString("code", code).putBoolean("keepReceiving", true).commit();
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel("audio", "PC 소리 수신", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ReceiverService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
+        startForeground(1, new Notification.Builder(this, "audio").setContentTitle("SoundFunnel")
+            .setContentText("PC 연결 유지 중 · 눌러서 상태 확인")
+            .setSmallIcon(android.R.drawable.ic_media_play).setContentIntent(open).setOngoing(true)
+            .addAction(new Notification.Action.Builder(null, "연결 해제", stop).build()).build());
+        running = true; active = true; connected = false; status = "PC에 연결 중…";
+        wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SoundFunnel:receiver");
+        wakeLock.setReferenceCounted(false);
+        wakeLock.acquire(10 * 60 * 1000L);
+        startReceiver(host, code);
+        return START_STICKY;
+    }
+    protected void startReceiver(String host, String code) {
+        worker = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
+            int attempts = 0;
+            String address = host;
+            while (running) {
+                synchronized (retrySignal) { retryRequested = false; }
+                try { receive(address, code); }
+                catch (Exception ex) {
+                    if (!running) break;
+                    connected = false;
+                    if (retryRequested) continue;
+                    status = "IP가 바뀌었는지 저장한 PC를 찾는 중…";
+                    try {
+                        String found = PcDiscovery.find(code, () -> running && !retryRequested);
+                        if (!running) break;
+                        if (found != null && PairingInfo.validAddress(found) && !found.equals(address)) {
+                            address = found; attempts = 0;
+                            status = "새 PC 주소로 연결 중…";
+                            continue;
+                        }
+                    } catch (IOException | SecurityException ignored) { /* Keep the saved address as fallback. */ }
+                    int delay = Math.min(15, 1 << Math.min(attempts++, 4));
+                    status = "PC 연결을 기다리는 중 · " + delay + "초 후 재시도";
+                    try { synchronized (retrySignal) { if (running && !retryRequested) retrySignal.wait(delay * 1000L); } }
+                    catch (InterruptedException interrupted) { break; }
+                }
+            }
+        }, "SoundFunnel-receiver"); worker.start();
+    }
+    private void receive(String host, String code) throws Exception {
+        AudioTrack track = null;
+        Thread reader = null;
+        try {
+            Socket connection = new Socket(); socket = connection;
+            if (!running) return;
+            connection.connect(new InetSocketAddress(host, 45781), 3000);
+            connection.setTcpNoDelay(true); connection.setSoTimeout(3500);
+            DataInputStream input = new DataInputStream(connection.getInputStream());
+            connection.getOutputStream().write(("SF02" + code + "\n").getBytes(StandardCharsets.US_ASCII));
+            byte[] reply = new byte[4]; input.readFully(reply);
+            if (!java.util.Arrays.equals(reply, "SF02".getBytes(StandardCharsets.US_ASCII))) throw new IOException("PC 송신기를 업데이트하세요");
+            if (!running) return;
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putString("host", host).apply();
+            int minimum = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+            if (minimum <= 0) throw new IOException("오디오 형식 미지원");
+            track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(Math.max(minimum, 11520))
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .setTransferMode(AudioTrack.MODE_STREAM).build();
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) throw new IOException("오디오 초기화 실패");
+            // Reserve 60 ms capacity but initially use only 20 ms, subject to the device's minimum.
+            track.setBufferSizeInFrames(960);
+            // Intentionally no audio-focus request: leave the music app's focus alone.
+            LiveAudioQueue queue = new LiveAudioQueue(SystemClock::elapsedRealtime);
+            java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
+            reader = new Thread(() -> {
+                try { while (running) {
+                    int count = input.readUnsignedShort();
+                    if (count == 0) continue;
+                    if (count > 1920 || count % 4 != 0) throw new IOException("잘못된 오디오 프레임");
+                    byte[] bytes = new byte[count]; input.readFully(bytes);
+                    queue.offer(bytes);
+                } } catch (Exception ex) { failure.set(ex); }
+            }, "SoundFunnel-network"); reader.start();
+            if (!running) return;
+            wakeLock.acquire(10 * 60 * 1000L);
+            track.play(); connected = true; status = host + " · PC 소리를 받고 있어요";
+            var prefs = getSharedPreferences("settings", MODE_PRIVATE);
+            long renewed = SystemClock.elapsedRealtime();
+            long reported = 0;
+            long tuned = renewed;
+            int underruns = track.getUnderrunCount();
+            boolean previousPlaying = false;
+            while (running) {
+                boolean playing = !prefs.getBoolean("mute", false) && prefs.getInt("volume", 80) > 0;
+                if (SystemClock.elapsedRealtime() - reported >= 1000 || playing != previousPlaying) {
+                    connection.getOutputStream().write(playing ? 1 : 0);
+                    reported = SystemClock.elapsedRealtime(); previousPlaying = playing;
+                }
+                track.setVolume(playing ? prefs.getInt("volume", 80) / 100f : 0f);
+                if (SystemClock.elapsedRealtime() - renewed > 60000) {
+                    wakeLock.acquire(10 * 60 * 1000L); renewed = SystemClock.elapsedRealtime();
+                }
+                if (failure.get() != null) throw new IOException("PC 연결 종료", failure.get());
+                if (SystemClock.elapsedRealtime() - tuned >= 2000) {
+                    int count = track.getUnderrunCount();
+                    int current = track.getBufferSizeInFrames();
+                    if (count - underruns >= 2 && current < 2880)
+                        track.setBufferSizeInFrames(Math.min(2880, current + 480));
+                    underruns = count; tuned = SystemClock.elapsedRealtime();
+                }
+                LiveAudioQueue.Frame packet = queue.poll(100); if (packet == null) continue;
+                byte[] frame = packet.data;
+                int offset = 0;
+                while (running && offset < frame.length) {
+                    if (queue.expired(packet)) break;
+                    int written = track.write(frame, offset, frame.length - offset, AudioTrack.WRITE_NON_BLOCKING);
+                    if (written < 0) throw new IOException("오디오 출력 실패: " + written);
+                    if (written == 0) Thread.sleep(1); else offset += written;
+                }
+            }
+        } finally {
+            connected = false;
+            closeSocket();
+            if (reader != null) { try { reader.join(1000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); } }
+            if (track != null) { try { if (track.getState() == AudioTrack.STATE_INITIALIZED) { track.pause(); track.flush(); } } finally { track.release(); } }
+        }
+    }
+    private void closeSocket() { Socket current = socket; if (current != null) try { current.close(); } catch (IOException ignored) {} }
+    @Override public void onDestroy() {
+        running = false; closeSocket();
+        if (worker != null) { worker.interrupt(); try { worker.join(1500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); } }
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        active = false; connected = false; status = "연결 해제됨";
+        stopForeground(STOP_FOREGROUND_REMOVE); super.onDestroy();
+    }
+}
