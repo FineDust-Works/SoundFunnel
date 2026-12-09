@@ -45,7 +45,7 @@ sealed class SenderForm : Form
         brandIcon = new Icon(iconStream); Icon = brandIcon;
         using var imageStream = typeof(SenderForm).Assembly.GetManifestResourceStream("SoundFunnel.symbol.png")!;
         using var sourceImage = Image.FromStream(imageStream);
-        brandImage = new Bitmap(sourceImage, 36, 36);
+        brandImage = new Bitmap(sourceImage);
         settings = DesktopSettings.Load(); settings.Save(); speakers = new SpeakerMuteLease();
         Text = "SoundFunnel · PC 송신기"; ClientSize = new(960, 800);
         BackColor = Color.FromArgb(255, 249, 242); ForeColor = Color.FromArgb(21, 30, 41);
@@ -57,7 +57,10 @@ sealed class SenderForm : Form
         layout.RowStyles.Add(new(SizeType.Absolute, 110)); layout.RowStyles.Add(new(SizeType.Percent, 100)); layout.RowStyles.Add(new(SizeType.Absolute, 44));
         Controls.Add(layout);
         var header = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        header.Controls.Add(new Label { Text = "SoundFunnel", Image = brandImage, ImageAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleRight, Width = 280, Height = 46, Font = new Font(Font.FontFamily, 21, FontStyle.Bold) });
+        var brandRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new(0) };
+        brandRow.Controls.Add(new PictureBox { Image = brandImage, Width = 40, Height = 46, SizeMode = PictureBoxSizeMode.Zoom, Margin = new(0) });
+        brandRow.Controls.Add(new Label { Text = "SoundFunnel", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily, 21, FontStyle.Bold), Margin = new(12, 4, 0, 0) });
+        header.Controls.Add(brandRow);
         header.Controls.Add(new Label { Text = "ALL YOUR SOUND. ONE PLACE.", AutoSize = true, ForeColor = muted, Margin = new(4, 8, 0, 0) });
         layout.Controls.Add(header, 0, 0); layout.SetColumnSpan(header, 2);
         var panel = new BrandCard { Dock = DockStyle.Fill, BackColor = Color.White, Margin = new(0, 0, 16, 0) };
