@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.7.3"
+  #define AppVersion "0.7.4"
 #endif
 #ifndef PublishDir
   #error PublishDir must point to a self-contained win-x64 publish folder
@@ -47,8 +47,15 @@ Name: "{autodesktop}\SoundFunnel"; Filename: "{app}\SoundFunnel.exe"; WorkingDir
 
 [Run]
 Filename: "{app}\SoundFunnel.exe"; Description: "{cm:LaunchProgram,SoundFunnel}"; Flags: nowait postinstall skipifsilent unchecked
+; The sender's in-app updater runs setup with /SILENT /RESTARTSENDER=1 after exiting itself.
+Filename: "{app}\SoundFunnel.exe"; Flags: nowait; Check: RestartSender
 
 [Code]
+function RestartSender: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RESTARTSENDER|0}') = '1');
+end;
+
 // The sender owns its startup preference. Remove only this installation's entry,
 // leaving another portable installation and the user's settings untouched.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

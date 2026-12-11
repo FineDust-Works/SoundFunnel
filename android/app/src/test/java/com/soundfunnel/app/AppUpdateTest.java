@@ -32,6 +32,15 @@ public class AppUpdateTest {
         PackageInfo p = new PackageInfo(); p.packageName = "com.soundfunnel.app";
         p.versionCode = code; p.versionName = "0.3.0"; p.signatures = new Signature[]{new Signature(signature)}; return p;
     }
+    @Test public void downloadsTheApkOfTheCheckedReleaseTag() throws Exception {
+        assertEquals("https://github.com/FineDust-Works/SoundFunnel/releases/download/v0.3.0/SoundFunnel-android.apk",
+            AppUpdate.apkUrl(new AppRelease(metadata().toString())));
+    }
+    @Test public void githubReleaseIsNotTiedToThePairedPc() {
+        AppUpdate update = new AppUpdate(org.robolectric.RuntimeEnvironment.getApplication());
+        assertTrue(update.matches("192.168.0.2", "A1B2C3D4"));
+        update.fromPc = true; assertFalse(update.matches("192.168.0.2", "A1B2C3D4"));
+    }
     @Test public void rejectsInvalidMetadata() throws Exception {
         for (long size : new long[]{0, -1, 51L*1024*1024})
             assertThrows(Exception.class, () -> new AppRelease(metadata().put("size", size).toString()));

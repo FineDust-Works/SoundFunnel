@@ -154,7 +154,10 @@ public class MainActivity extends ComponentActivity {
         prefs.edit().putString("host",info.host).putString("code",info.code).apply();
         startForegroundService(new Intent(this,ReceiverService.class).putExtra("host",info.host).putExtra("code",info.code));
     }
-    private void checkUpdate(){PairingInfo info=connection();if(info!=null)update.check(info.host,info.code);}
+    private void checkUpdate(){
+        PairingInfo info=null; try{info=new PairingInfo(host.getText().toString().trim(),key());}catch(Exception ignored){}
+        update.check(info==null?null:info.host,info==null?null:info.code);
+    }
     private void installUpdate(){
         if(update.apk==null || update.busy)return;
         if(!getPackageManager().canRequestPackageInstalls()){

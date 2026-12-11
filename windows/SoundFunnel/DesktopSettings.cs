@@ -10,6 +10,7 @@ sealed class DesktopSettings
     static string FilePath => Path.Combine(DirectoryPath, "settings.json");
     public string Code { get; set; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
     public bool AutoStart { get; set; } = true;
+    public bool AutoUpdateCheck { get; set; } = true;
     public static DesktopSettings Load()
     {
         try { return JsonSerializer.Deserialize<DesktopSettings>(File.ReadAllText(FilePath)) ?? new(); }

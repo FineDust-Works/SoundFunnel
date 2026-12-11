@@ -26,6 +26,11 @@ sealed class SenderForm : Form
     readonly Button toggle = new() { Text = "전송 중지", Width = 420, Height = 50, ForeColor = Color.FromArgb(21,30,41), BackColor = Color.FromArgb(255,121,0), UseVisualStyleBackColor = false, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
     readonly Label state = new() { Text = "시작 중…", AutoSize = true, MaximumSize = new(500, 0) };
     readonly Label address = new() { AutoSize = true, MaximumSize = new(500, 0) };
+    readonly Button updateButton = new() { Text = "업데이트 확인", AutoSize = true, MinimumSize = new(160, 36), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = new(0, 0, 0, 10) };
+    readonly Label updateState = new() { AutoSize = true, MaximumSize = new(420, 0), Margin = new(0, 0, 0, 10) };
+    WindowsRelease? available;
+    bool updating;
+    DateTime nextUpdateCheck = DateTime.UtcNow.AddSeconds(15);
     readonly NotifyIcon tray;
     readonly Icon brandIcon;
     readonly Bitmap brandImage;
@@ -83,6 +88,14 @@ sealed class SenderForm : Form
         Label("수신 기기에서 재생하면 PC 스피커를 자동 음소거합니다. 연결을 끊으면 이전 상태로 복원합니다.", 10, muted);
         var auto = new CheckBox { Text = "Windows 로그인 시 자동 시작", AutoSize = true, Checked = settings.AutoStart, Margin = new(0, 0, 0, 16), Cursor = Cursors.Hand };
         panel.Controls.Add(auto);
+        Label("업데이트", 12, null, true);
+        updateState.Text = $"현재 버전 v{AppUpdater.Current}"; updateState.ForeColor = muted; panel.Controls.Add(updateState);
+        updateButton.FlatAppearance.BorderColor = Color.FromArgb(234, 223, 210); updateButton.BackColor = Color.FromArgb(255, 249, 242);
+        panel.Controls.Add(updateButton);
+        var autoUpdate = new CheckBox { Text = "새 버전 자동 확인", AutoSize = true, Checked = settings.AutoUpdateCheck, Margin = new(0, 0, 0, 16), Cursor = Cursors.Hand };
+        panel.Controls.Add(autoUpdate);
+        autoUpdate.CheckedChanged += (_, _) => { settings.AutoUpdateCheck = autoUpdate.Checked; settings.Save(); };
+        updateButton.Click += async (_, _) => { if (available != null) await InstallUpdate(); else await CheckForUpdate(manual: true); };
         var pairing = new BrandCard { Dock = DockStyle.Fill, BackColor = Color.White, Margin = new(0) };
         layout.Controls.Add(pairing, 1, 1);
         pairing.Controls.Add(new Label { Text = "수신 기기 연결", AutoSize = true, Font = new Font(Font.FontFamily, 16, FontStyle.Bold), Margin = new(0, 0, 0, 12) });
@@ -107,6 +120,7 @@ sealed class SenderForm : Form
         catch (Exception ex) { state.Text = "자동 시작 등록 실패: " + ex.Message; }
         var menu = new ContextMenuStrip();
         menu.Items.Add("송신기 열기", null, (_, _) => Open());
+        menu.Items.Add("업데이트 확인", null, async (_, _) => { Open(); if (available != null) RefreshUpdateButton(); else await CheckForUpdate(manual: true); });
         menu.Items.Add("종료 · PC 음소거 복원", null, (_, _) => { exiting = true; Close(); });
         tray = new NotifyIcon { Icon = brandIcon, Text = "SoundFunnel", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Open();
@@ -125,6 +139,9 @@ sealed class SenderForm : Form
             if (shutdown.WaitOne(0)) { exiting = true; Close(); return; }
             if (show.WaitOne(0)) Open();
             if (networkTick++ % 5 == 0) RefreshAddresses();
+            if (settings.AutoUpdateCheck && DateTime.UtcNow >= nextUpdateCheck) {
+                nextUpdateCheck = DateTime.UtcNow.AddHours(12); _ = CheckForUpdate(manual: false);
+            }
             if (server != null && server.Failure != null) {
                 state.Text = "오디오 복구 중: " + server.Failure.Message;
                 server.Dispose(); server = null; speakers.Update(false); retry = 3;
@@ -134,6 +151,47 @@ sealed class SenderForm : Form
                 ? $"●  수신 기기 {server.PlayingCount}대 재생 중" : "●  전송 준비 · 수신 기기 연결 대기";
         };
         timer.Start();
+    }
+    async Task CheckForUpdate(bool manual)
+    {
+        if (updating) return;
+        updating = true; updateButton.Enabled = false;
+        if (manual) updateState.Text = "업데이트 확인 중…";
+        try {
+            available = await AppUpdater.Check(CancellationToken.None);
+            if (IsDisposed) return;
+            if (available == null) updateState.Text = $"최신 버전입니다 · v{AppUpdater.Current}";
+            else {
+                updateState.Text = $"새 버전 v{available.Version}을 설치할 수 있습니다 · 현재 v{AppUpdater.Current}";
+                if (!manual) tray.ShowBalloonTip(8000, "SoundFunnel 업데이트", $"새 버전 v{available.Version}이 있습니다. 송신기 창에서 설치하세요.", ToolTipIcon.Info);
+            }
+        } catch (Exception) {
+            if (manual && !IsDisposed) updateState.Text = "업데이트 확인 실패 · 인터넷 연결을 확인하세요.";
+        } finally {
+            updating = false;
+            if (!IsDisposed) { updateButton.Enabled = true; RefreshUpdateButton(); }
+        }
+    }
+    void RefreshUpdateButton() =>
+        updateButton.Text = available == null ? "업데이트 확인" : AppUpdater.IsInstalled ? $"v{available.Version} 설치" : "다운로드 페이지 열기";
+    async Task InstallUpdate()
+    {
+        if (available == null || updating) return;
+        // ZIP and developer copies are not owned by setup; send them to the release page instead.
+        if (!AppUpdater.IsInstalled) { AppUpdater.OpenReleasePage(); return; }
+        updating = true; updateButton.Enabled = false;
+        try {
+            string setup = await AppUpdater.Download(available, new Progress<int>(p => updateState.Text = $"다운로드 중… {p}%"), CancellationToken.None);
+            updateState.Text = "설치를 시작합니다. 송신기가 잠시 종료된 뒤 다시 열립니다.";
+            // Stop streaming and restore the PC speakers before setup replaces the files.
+            shouldRun = false; server?.Dispose(); server = null; speakers.Update(false);
+            AppUpdater.LaunchInstaller(setup);
+            exiting = true; Close();
+        } catch (Exception) {
+            shouldRun = true; retry = 0;
+            updateState.Text = "업데이트 다운로드 또는 설치 시작 실패 · 다시 시도하세요.";
+            updating = false; updateButton.Enabled = true; RefreshUpdateButton();
+        }
     }
     void RefreshAddresses()
     {

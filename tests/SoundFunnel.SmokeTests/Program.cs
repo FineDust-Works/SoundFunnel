@@ -9,6 +9,18 @@ if (args.Length == 2 && args[0] == "--qr-fixture") {
     Console.WriteLine("Generated PC pairing QR fixture"); return;
 }
 
+string sha = new string('a', 64);
+var update = WindowsRelease.Parse($$"""{"version":"9.8.7","file":"SoundFunnel-Setup-9.8.7-windows-x64.exe","size":123,"sha256":"{{sha}}"}""");
+if (update.DownloadUrl != "https://github.com/FineDust-Works/SoundFunnel/releases/download/v9.8.7/SoundFunnel-Setup-9.8.7-windows-x64.exe")
+    throw new Exception("Update URL");
+foreach (string bad in new[] {
+    $$"""{"version":"9.8.7","file":"evil.exe","size":123,"sha256":"{{sha}}"}""",
+    $$"""{"version":"9.8.7","file":"SoundFunnel-Setup-9.8.7-windows-x64.exe","size":0,"sha256":"{{sha}}"}""",
+    """{"version":"9.8.7","file":"SoundFunnel-Setup-9.8.7-windows-x64.exe","size":123,"sha256":"XYZ"}""" })
+    try { WindowsRelease.Parse(bad); throw new Exception("Accepted bad update metadata: " + bad); } catch (FormatException) { }
+if (!(update.Version > AppUpdater.Current) || AppUpdater.Current.Revision != -1) throw new Exception("Version comparison");
+Console.WriteLine($"PASS: update metadata validation (current v{AppUpdater.Current})");
+
 var queue = AudioServer.CreateAudioQueue();
 for (int i = 0; i < 40; i++) queue.Writer.TryWrite(new AudioServer.AudioPacket([(byte)i], i));
 for (int i = 24; i < 40; i++)
