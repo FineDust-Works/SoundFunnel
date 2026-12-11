@@ -8,7 +8,7 @@ Windows PC의 소리를 같은 Wi-Fi/LAN에 연결된 Android 기기로 전달�
 
 [최신 릴리즈 다운로드](https://github.com/FineDust-Works/SoundFunnel/releases/latest)
 
-- **Windows 11 · x64:** `SoundFunnel-Setup-0.7.4-windows-x64.exe`를 실행해 설치한 뒤 시작 메뉴에서 SoundFunnel을 엽니다. 관리자 권한이나 별도의 .NET 설치는 필요하지 않습니다. 설치 없이 쓰려면 ZIP을 모두 압축 해제하고 `SoundFunnel.exe`를 실행하세요.
+- **Windows 11 · x64:** `SoundFunnel-Setup-0.7.5-windows-x64.exe`를 실행해 설치한 뒤 시작 메뉴에서 SoundFunnel을 엽니다. 관리자 권한이나 별도의 .NET 설치는 필요하지 않습니다. 설치 없이 쓰려면 ZIP을 모두 압축 해제하고 `SoundFunnel.exe`를 실행하세요.
 - **Android 8.0 이상:** `SoundFunnel-android.apk`를 휴대폰에 내려받아 설치합니다. 설치를 진행하는 브라우저나 파일 앱의 **이 출처 허용**이 필요할 수 있습니다. 현재 APK는 디버그 서명 시제품입니다.
 
 Windows 설치 파일은 코드 서명이 없어 게시자 확인 경고가 표시될 수 있습니다. 릴리즈의 `SHA256SUMS.txt`로 다운로드한 파일의 해시를 확인할 수 있습니다.

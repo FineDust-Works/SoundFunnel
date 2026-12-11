@@ -11,6 +11,7 @@ sealed class ProcessLoopback : IDisposable
     readonly ManualResetEvent stop = new(false);
     readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Thread worker;
+    const int SilenceGapMs = 30, SilenceHoldMs = 3000;
     public event Action<byte[]>? Data;
     public event Action<Exception>? Failed;
     public ProcessLoopback(bool includeCurrentProcess = false)
@@ -38,8 +39,10 @@ sealed class ProcessLoopback : IDisposable
             client.Start(); ready.TrySetResult();
             try
             {
-                while (WaitHandle.WaitAny([stop, samplesReady], 1000) != 0)
+                long lastReal = long.MinValue / 2, lastEmit = 0;
+                while (WaitHandle.WaitAny([stop, samplesReady], 10) != 0)
                 {
+                    bool captured = false;
                     while (!stop.WaitOne(0) && capture.GetNextPacketSize() > 0)
                     {
                         IntPtr pointer = capture.GetBuffer(out int frames, out var flags);
@@ -47,10 +50,16 @@ sealed class ProcessLoopback : IDisposable
                         {
                             byte[] data = new byte[checked(frames * 4)];
                             if ((flags & AudioClientBufferFlags.Silent) == 0) Marshal.Copy(pointer, data, 0, data.Length);
-                            Data?.Invoke(data);
+                            Data?.Invoke(data); captured = true;
                         }
                         finally { capture.ReleaseBuffer(frames); }
                     }
+                    long now = Environment.TickCount64;
+                    if (captured) { lastReal = lastEmit = now; continue; }
+                    // Windows delivers nothing while apps are quiet. Keep a continuous stream of silence for a
+                    // while so the receiver can tell a pause in the sound from a late network.
+                    if (now - lastReal >= SilenceGapMs && now - lastReal < SilenceHoldMs)
+                        while (now - lastEmit >= 10) { Data?.Invoke(new byte[1920]); lastEmit += 10; }
                 }
             }
             finally { client.Stop(); }

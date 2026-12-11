@@ -12,8 +12,8 @@ public class ReceiverService extends Service {
     public static volatile String status = "연결 대기";
     public static volatile boolean active;
     public static volatile boolean connected;
-    private static final int START_TRACK_FRAMES = 1920; // 40 ms at 48 kHz
-    private static final int MAX_TRACK_FRAMES = 5760;   // 120 ms
+    private static final int TRACK_CAPACITY_FRAMES = 14400; // 300 ms of room for the jitter buffer
+    private static final long IDLE_MS = 400;
     private volatile boolean running;
     private volatile Socket socket;
     private Thread worker;
@@ -108,16 +108,22 @@ public class ReceiverService extends Service {
             track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(Math.max(minimum, 4 * MAX_TRACK_FRAMES))
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(Math.max(minimum, 4 * TRACK_CAPACITY_FRAMES))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM).build();
             if (track.getState() != AudioTrack.STATE_INITIALIZED) throw new IOException("오디오 초기화 실패");
-            // Start at 40 ms; grow on underruns (up to 120 ms) and shrink back while playback is clean.
-            track.setBufferSizeInFrames(START_TRACK_FRAMES);
+            // The whole track buffer is ours; JitterBuffer decides how much of it to keep filled.
+            int capacity = track.getBufferCapacityInFrames();
+            // The smallest buffer this device allows is also the least we must queue before starting.
+            int minimumStart = Math.max(1, track.setBufferSizeInFrames(1));
+            int granted = track.setBufferSizeInFrames(capacity);
+            if (granted > 0) capacity = granted;
+            JitterBuffer jitter = new JitterBuffer(capacity, SystemClock.elapsedRealtime());
             // Intentionally no audio-focus request: leave the music app's focus alone.
             LiveAudioQueue queue = new LiveAudioQueue(SystemClock::elapsedRealtime);
             java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
             reader = new Thread(() -> {
+                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); } catch (RuntimeException ignored) { }
                 try { while (running) {
                     int count = input.readUnsignedShort();
                     if (count == 0) continue;
@@ -128,47 +134,71 @@ public class ReceiverService extends Service {
             }, "SoundFunnel-network"); reader.start();
             if (!running) return;
             wakeLock.acquire(10 * 60 * 1000L);
-            track.play(); connected = true; status = host + " · PC 소리를 받고 있어요";
+            connected = true; status = host + " · PC 소리를 받고 있어요";
             var prefs = getSharedPreferences("settings", MODE_PRIVATE);
             long renewed = SystemClock.elapsedRealtime();
             long reported = 0;
-            long tuned = renewed;
-            int underruns = track.getUnderrunCount();
-            long clean = renewed;
             boolean previousPlaying = false;
+            float volume = -1;
+            long written = 0, head = 0;      // frames handed to / played by the track
+            int lastHead = 0;
+            int underruns = track.getUnderrunCount();
+            long starvedAt = -1;              // when the track ran dry; -1 when not starved
+            java.util.ArrayDeque<byte[]> pending = new java.util.ArrayDeque<>();
+            int pendingFrames = 0;
+            long startedAt = -1;              // head position at play(); buffer grows once playback moves
             while (running) {
+                long now = SystemClock.elapsedRealtime();
                 boolean playing = !prefs.getBoolean("mute", false) && prefs.getInt("volume", 80) > 0;
-                if (SystemClock.elapsedRealtime() - reported >= 1000 || playing != previousPlaying) {
+                if (now - reported >= 1000 || playing != previousPlaying) {
                     connection.getOutputStream().write(playing ? 1 : 0);
-                    reported = SystemClock.elapsedRealtime(); previousPlaying = playing;
+                    reported = now; previousPlaying = playing;
                 }
-                track.setVolume(playing ? prefs.getInt("volume", 80) / 100f : 0f);
-                if (SystemClock.elapsedRealtime() - renewed > 60000) {
-                    wakeLock.acquire(10 * 60 * 1000L); renewed = SystemClock.elapsedRealtime();
-                }
+                float nextVolume = playing ? prefs.getInt("volume", 80) / 100f : 0f;
+                if (nextVolume != volume) { track.setVolume(nextVolume); volume = nextVolume; }
+                if (now - renewed > 60000) { wakeLock.acquire(10 * 60 * 1000L); renewed = now; }
                 if (failure.get() != null) throw new IOException("PC 연결 종료", failure.get());
-                if (SystemClock.elapsedRealtime() - tuned >= 2000) {
-                    int count = track.getUnderrunCount();
-                    int current = track.getBufferSizeInFrames();
-                    long now = SystemClock.elapsedRealtime();
-                    if (count > underruns) {
-                        if (current < MAX_TRACK_FRAMES) track.setBufferSizeInFrames(Math.min(MAX_TRACK_FRAMES, current + 960));
-                        clean = now;
-                    } else if (now - clean >= 30000 && current > START_TRACK_FRAMES) {
-                        track.setBufferSizeInFrames(Math.max(START_TRACK_FRAMES, current - 480));
-                        clean = now;
-                    }
-                    underruns = count; tuned = now;
+
+                int raw = track.getPlaybackHeadPosition();
+                head += (raw - lastHead) & 0xFFFFFFFFL; lastHead = raw;
+                if (startedAt >= 0 && head > startedAt) {
+                    // Only now give bursts room: enlarging before the track starts would make it wait to fill again.
+                    track.setBufferSizeInFrames(capacity); startedAt = -1;
                 }
-                LiveAudioQueue.Frame packet = queue.poll(100); if (packet == null) continue;
-                byte[] frame = packet.data;
-                int offset = 0;
-                while (running && offset < frame.length) {
-                    if (queue.expired(packet)) break;
-                    int written = track.write(frame, offset, frame.length - offset, AudioTrack.WRITE_NON_BLOCKING);
-                    if (written < 0) throw new IOException("오디오 출력 실패: " + written);
-                    if (written == 0) Thread.sleep(1); else offset += written;
+                if (jitter.playing && track.getUnderrunCount() != underruns) {
+                    // Ran dry: pause and refill to the target instead of stuttering packet by packet.
+                    track.pause(); jitter.stopped(); starvedAt = now; startedAt = -1;
+                    android.util.Log.i("SoundFunnel", "playback ran dry; refilling to " + jitter.target / 48 + " ms");
                 }
+                jitter.tick(now);
+
+                LiveAudioQueue.Frame packet = queue.poll(10);
+                now = SystemClock.elapsedRealtime();
+                if (packet == null) {
+                    // The sender keeps silence flowing for a while after sound stops, so a long gap means idle.
+                    if (starvedAt >= 0 && now - starvedAt > IDLE_MS) starvedAt = -1;
+                    continue;
+                }
+                if (starvedAt >= 0) {
+                    jitter.underrun(now); starvedAt = -1;
+                    android.util.Log.i("SoundFunnel", "network underrun; target now " + jitter.target / 48 + " ms");
+                }
+                long buffered = Math.max(0, written - head);
+                byte[] pcm = jitter.shape(packet.data, buffered);
+                if (pcm == null) continue;
+                if (!jitter.playing) {
+                    // Prebuffer here, not in the track: a track only starts once its buffer is full.
+                    pending.addLast(pcm); pendingFrames += pcm.length / 4;
+                    if (!jitter.ready(pendingFrames) || pendingFrames < minimumStart) continue;
+                    track.setBufferSizeInFrames(pendingFrames);
+                    track.play();
+                    while (!pending.isEmpty()) written += writeAll(track, pending.removeFirst());
+                    pendingFrames = 0; startedAt = head;
+                    jitter.started(); underruns = track.getUnderrunCount();
+                    android.util.Log.i("SoundFunnel", "playing with " + jitter.target / 48 + " ms buffered");
+                    continue;
+                }
+                written += writeAll(track, pcm);
             }
         } finally {
             connected = false;
@@ -189,6 +219,16 @@ public class ReceiverService extends Service {
             wifiLock.setReferenceCounted(false);
             wifiLock.acquire();
         } catch (RuntimeException ignored) { wifiLock = null; }
+    }
+    /** Blocking write of a whole packet; returns frames written. */
+    private int writeAll(AudioTrack track, byte[] pcm) throws IOException {
+        int offset = 0;
+        while (running && offset < pcm.length) {
+            int done = track.write(pcm, offset, pcm.length - offset, AudioTrack.WRITE_BLOCKING);
+            if (done < 0) throw new IOException("오디오 출력 실패: " + done);
+            offset += done;
+        }
+        return offset / 4;
     }
     private void closeSocket() { Socket current = socket; if (current != null) try { current.close(); } catch (IOException ignored) {} }
     @Override public void onDestroy() {
