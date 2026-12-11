@@ -1,7 +1,7 @@
 param(
     [string]$PublishDir = "$PSScriptRoot\..\dist\windows",
     [string]$OutputDir = "$PSScriptRoot\..\dist\installer",
-    [string]$Version = '0.7.2',
+    [string]$Version = '0.7.3',
     [string]$Compiler = 'ISCC.exe'
 )
 $ErrorActionPreference = 'Stop'

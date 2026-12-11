@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.7.2"
+  #define AppVersion "0.7.3"
 #endif
 #ifndef PublishDir
   #error PublishDir must point to a self-contained win-x64 publish folder
