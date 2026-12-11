@@ -63,7 +63,7 @@ sealed class AudioServer : IDisposable
         var peer = new Peer(client);
         try
         {
-            client.NoDelay = true; client.SendBufferSize = 4096;
+            client.NoDelay = true; client.SendBufferSize = 16384;
             using var handshake = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             handshake.CancelAfter(3000);
             var stream = client.GetStream(); var request = new byte[13];
@@ -82,10 +82,10 @@ sealed class AudioServer : IDisposable
             if (command == "SF02") _ = ReadPlayback(peer, stream);
             await foreach (var packet in peer.Queue.Reader.ReadAllAsync(stop.Token))
             {
-                if (Environment.TickCount64 - packet.Created > 40) continue;
+                if (Environment.TickCount64 - packet.Created > 100) continue;
                 var bytes = packet.Bytes;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                timeout.CancelAfter(500);
+                timeout.CancelAfter(2000);
                 byte[] framed = new byte[bytes.Length + 2];
                 framed[0] = (byte)(bytes.Length >> 8); framed[1] = (byte)bytes.Length;
                 bytes.CopyTo(framed, 2);
@@ -121,7 +121,7 @@ sealed class AudioServer : IDisposable
         speakers?.Update(false);
     }
     internal readonly record struct AudioPacket(byte[] Bytes, long Created);
-    internal static Channel<AudioPacket> CreateAudioQueue() => Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(4) {
+    internal static Channel<AudioPacket> CreateAudioQueue() => Channel.CreateBounded<AudioPacket>(new BoundedChannelOptions(16) {
         FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true
     });
     sealed class Peer(TcpClient client)

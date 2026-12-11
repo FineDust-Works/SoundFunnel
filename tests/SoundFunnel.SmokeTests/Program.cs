@@ -10,11 +10,11 @@ if (args.Length == 2 && args[0] == "--qr-fixture") {
 }
 
 var queue = AudioServer.CreateAudioQueue();
-for (int i = 0; i < 20; i++) queue.Writer.TryWrite(new AudioServer.AudioPacket([(byte)i], i));
-for (int i = 16; i < 20; i++)
+for (int i = 0; i < 40; i++) queue.Writer.TryWrite(new AudioServer.AudioPacket([(byte)i], i));
+for (int i = 24; i < 40; i++)
     if (!queue.Reader.TryRead(out var packet) || packet.Bytes[0] != i) throw new Exception("Live queue retained stale audio");
 if (queue.Reader.TryRead(out _)) throw new Exception("Live queue exceeded budget");
-Console.WriteLine("PASS: congested sender queue keeps only latest four packets");
+Console.WriteLine("PASS: congested sender queue keeps only latest sixteen packets");
 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 using var devices = new MMDeviceEnumerator();

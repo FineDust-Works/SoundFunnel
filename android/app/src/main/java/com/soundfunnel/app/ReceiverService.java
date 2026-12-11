@@ -12,10 +12,13 @@ public class ReceiverService extends Service {
     public static volatile String status = "연결 대기";
     public static volatile boolean active;
     public static volatile boolean connected;
+    private static final int START_TRACK_FRAMES = 1920; // 40 ms at 48 kHz
+    private static final int MAX_TRACK_FRAMES = 5760;   // 120 ms
     private volatile boolean running;
     private volatile Socket socket;
     private Thread worker;
     private PowerManager.WakeLock wakeLock;
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
     private final Object retrySignal = new Object();
     private volatile boolean retryRequested;
     public static void disconnect(Context context) {
@@ -52,6 +55,7 @@ public class ReceiverService extends Service {
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SoundFunnel:receiver");
         wakeLock.setReferenceCounted(false);
         wakeLock.acquire(10 * 60 * 1000L);
+        acquireWifiLock();
         startReceiver(host, code);
         return START_STICKY;
     }
@@ -104,12 +108,12 @@ public class ReceiverService extends Service {
             track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(Math.max(minimum, 11520))
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()).setBufferSizeInBytes(Math.max(minimum, 4 * MAX_TRACK_FRAMES))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM).build();
             if (track.getState() != AudioTrack.STATE_INITIALIZED) throw new IOException("오디오 초기화 실패");
-            // Reserve 60 ms capacity but initially use only 20 ms, subject to the device's minimum.
-            track.setBufferSizeInFrames(960);
+            // Start at 40 ms; grow on underruns (up to 120 ms) and shrink back while playback is clean.
+            track.setBufferSizeInFrames(START_TRACK_FRAMES);
             // Intentionally no audio-focus request: leave the music app's focus alone.
             LiveAudioQueue queue = new LiveAudioQueue(SystemClock::elapsedRealtime);
             java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
@@ -130,6 +134,7 @@ public class ReceiverService extends Service {
             long reported = 0;
             long tuned = renewed;
             int underruns = track.getUnderrunCount();
+            long clean = renewed;
             boolean previousPlaying = false;
             while (running) {
                 boolean playing = !prefs.getBoolean("mute", false) && prefs.getInt("volume", 80) > 0;
@@ -145,9 +150,15 @@ public class ReceiverService extends Service {
                 if (SystemClock.elapsedRealtime() - tuned >= 2000) {
                     int count = track.getUnderrunCount();
                     int current = track.getBufferSizeInFrames();
-                    if (count - underruns >= 2 && current < 2880)
-                        track.setBufferSizeInFrames(Math.min(2880, current + 480));
-                    underruns = count; tuned = SystemClock.elapsedRealtime();
+                    long now = SystemClock.elapsedRealtime();
+                    if (count > underruns) {
+                        if (current < MAX_TRACK_FRAMES) track.setBufferSizeInFrames(Math.min(MAX_TRACK_FRAMES, current + 960));
+                        clean = now;
+                    } else if (now - clean >= 30000 && current > START_TRACK_FRAMES) {
+                        track.setBufferSizeInFrames(Math.max(START_TRACK_FRAMES, current - 480));
+                        clean = now;
+                    }
+                    underruns = count; tuned = now;
                 }
                 LiveAudioQueue.Frame packet = queue.poll(100); if (packet == null) continue;
                 byte[] frame = packet.data;
@@ -166,11 +177,25 @@ public class ReceiverService extends Service {
             if (track != null) { try { if (track.getState() == AudioTrack.STATE_INITIALIZED) { track.pause(); track.flush(); } } finally { track.release(); } }
         }
     }
+    /** Wi-Fi power save batches packets every ~100 ms, which is the main source of choppy audio. */
+    @SuppressWarnings("deprecation")
+    private void acquireWifiLock() {
+        try {
+            var wifi = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wifi == null) return;
+            int mode = Build.VERSION.SDK_INT >= 29 ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                : android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            wifiLock = wifi.createWifiLock(mode, "SoundFunnel:audio");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire();
+        } catch (RuntimeException ignored) { wifiLock = null; }
+    }
     private void closeSocket() { Socket current = socket; if (current != null) try { current.close(); } catch (IOException ignored) {} }
     @Override public void onDestroy() {
         running = false; closeSocket();
         if (worker != null) { worker.interrupt(); try { worker.join(1500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); } }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         active = false; connected = false; status = "연결 해제됨";
         stopForeground(STOP_FOREGROUND_REMOVE); super.onDestroy();
     }

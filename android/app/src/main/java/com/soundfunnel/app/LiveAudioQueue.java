@@ -5,8 +5,9 @@ import java.util.function.LongSupplier;
 
 /** Keep live audio fresh, including after a paused/stalled playback worker. */
 final class LiveAudioQueue {
-    static final int MAX_BYTES = 3840; // 20 ms, independent of old/new sender packet size.
-    static final long MAX_AGE_MS = 40;
+    // 60 ms rides out normal Wi-Fi jitter; older audio is dropped so delay cannot build up.
+    static final int MAX_BYTES = 11520;
+    static final long MAX_AGE_MS = 120;
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
     private final LongSupplier clock;
     private int bytes;

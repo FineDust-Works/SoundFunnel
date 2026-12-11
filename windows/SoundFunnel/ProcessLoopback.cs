@@ -15,7 +15,7 @@ sealed class ProcessLoopback : IDisposable
     public event Action<Exception>? Failed;
     public ProcessLoopback(bool includeCurrentProcess = false)
     {
-        worker = new(() => Run(includeCurrentProcess)) { IsBackground = true, Name = "SoundFunnel audio capture" };
+        worker = new(() => Run(includeCurrentProcess)) { IsBackground = true, Name = "SoundFunnel audio capture", Priority = ThreadPriority.Highest };
         worker.SetApartmentState(ApartmentState.MTA);
     }
     public void Start()
@@ -25,6 +25,7 @@ sealed class ProcessLoopback : IDisposable
     }
     void Run(bool include)
     {
+        IntPtr mmcss = AvSetMmThreadCharacteristics("Pro Audio", out _);
         try
         {
             using AudioClient client = Activate(include);
@@ -55,6 +56,7 @@ sealed class ProcessLoopback : IDisposable
             finally { client.Stop(); }
         }
         catch (Exception ex) { ready.TrySetException(ex); Failed?.Invoke(ex); }
+        finally { if (mmcss != IntPtr.Zero) AvRevertMmThreadCharacteristics(mmcss); }
     }
     static AudioClient Activate(bool include)
     {
@@ -85,6 +87,10 @@ sealed class ProcessLoopback : IDisposable
         if (worker.IsAlive && worker != Thread.CurrentThread) worker.Join();
         stop.Dispose();
     }
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr AvSetMmThreadCharacteristics(string task, out int index);
+    [DllImport("avrt.dll")]
+    static extern bool AvRevertMmThreadCharacteristics(IntPtr handle);
     [DllImport("Mmdevapi.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     static extern int ActivateAudioInterfaceAsync(string path, ref Guid iid, IntPtr parameters,
         ICompletion completion, out IOperation operation);
