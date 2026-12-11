@@ -9,12 +9,14 @@ static class Program
 {
     [STAThread] static void Main(string[] args)
     {
+        if (InstalledLocation.Redirect(args)) return;
         string name = "Local\\SoundFunnel-" + WindowsIdentity.GetCurrent().User?.Value;
         using var mutex = new Mutex(true, name, out bool first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-show");
+        using var shutdown = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-exit");
         if (!first) { if (!args.Contains("--background")) show.Set(); return; }
         ApplicationConfiguration.Initialize();
-        Application.Run(new SenderForm(args.Contains("--background"), show));
+        Application.Run(new SenderForm(args.Contains("--background"), show, shutdown));
         mutex.ReleaseMutex();
     }
 }
@@ -31,6 +33,7 @@ sealed class SenderForm : Form
     readonly DesktopSettings settings;
     readonly SpeakerMuteLease speakers;
     readonly EventWaitHandle show;
+    readonly EventWaitHandle shutdown;
     readonly PictureBox qr = new() { Width = 244, Height = 244, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
     readonly ComboBox qrAddress = new() { Width = 244, DropDownStyle = ComboBoxStyle.DropDownList, ForeColor = Color.Black };
     string addressKey = "";
@@ -38,9 +41,9 @@ sealed class SenderForm : Form
     AudioServer? server;
     bool hidden, exiting, shouldRun = true, starting;
     int retry;
-    public SenderForm(bool background, EventWaitHandle showEvent)
+    public SenderForm(bool background, EventWaitHandle showEvent, EventWaitHandle shutdownEvent)
     {
-        hidden = background; show = showEvent;
+        hidden = background; show = showEvent; shutdown = shutdownEvent;
         using var iconStream = typeof(SenderForm).Assembly.GetManifestResourceStream("SoundFunnel.SoundFunnel.ico")!;
         brandIcon = new Icon(iconStream); Icon = brandIcon;
         using var imageStream = typeof(SenderForm).Assembly.GetManifestResourceStream("SoundFunnel.symbol.png")!;
@@ -119,6 +122,7 @@ sealed class SenderForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         _ = Handle;
         timer.Tick += async (_, _) => {
+            if (shutdown.WaitOne(0)) { exiting = true; Close(); return; }
             if (show.WaitOne(0)) Open();
             if (networkTick++ % 5 == 0) RefreshAddresses();
             if (server != null && server.Failure != null) {

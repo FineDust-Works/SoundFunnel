@@ -24,7 +24,7 @@ sealed class DesktopSettings
     public static void SetAutoStart(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-        if (enabled) key.SetValue("SoundFunnel", $"\"{Environment.ProcessPath}\" --background");
+        if (enabled) key.SetValue("SoundFunnel", $"\"{InstalledLocation.Executable}\" --background");
         else key.DeleteValue("SoundFunnel", false);
     }
 }
